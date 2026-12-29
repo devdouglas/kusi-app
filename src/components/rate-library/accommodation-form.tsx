@@ -277,6 +277,21 @@ export function AccommodationForm({
       return;
     }
 
+    const seasonByKey = new Map(seasons.map((s) => [s.key, s.name.trim() || "(unnamed)"]));
+    const roomTypeByKey = new Map(roomTypes.map((rt) => [rt.key, rt.name.trim() || "(unnamed)"]));
+    const seenCombos = new Map<string, RateRow>();
+    for (const r of rates) {
+      const comboKey = `${r.roomTypeKey}__${r.seasonKey}__${r.mealPlan}`;
+      const existing = seenCombos.get(comboKey);
+      if (existing) {
+        setError(
+          `Two rate rows have the same room type, season and meal plan (${roomTypeByKey.get(r.roomTypeKey)} · ${seasonByKey.get(r.seasonKey)} · ${MEAL_PLAN_LABELS[r.mealPlan]}) — each combination can only have one price. Remove or change one of them.`
+        );
+        return;
+      }
+      seenCombos.set(comboKey, r);
+    }
+
     const parsedBrackets = brackets.map((b) => ({
       id: b.key,
       minAge: Number(b.minAge),
