@@ -46,12 +46,14 @@ export interface QuoteBuilderContext {
 
 export function AddItemModal({
   dayId,
+  dayDate,
   quote,
   edit,
   onClose,
   onSaved,
 }: {
   dayId: string;
+  dayDate: Date;
   quote: QuoteBuilderContext;
   edit?: EditContext | null;
   onClose: () => void;
@@ -77,7 +79,7 @@ export function AddItemModal({
           ))}
         </div>
       ) : (
-        renderForm(edit?.category ?? category!, dayId, quote, edit, onClose, onSaved)
+        renderForm(edit?.category ?? category!, dayId, dayDate, quote, edit, onClose, onSaved)
       )}
     </Modal>
   );
@@ -86,6 +88,7 @@ export function AddItemModal({
 function renderForm(
   category: LineItemCategory,
   dayId: string,
+  dayDate: Date,
   quote: QuoteBuilderContext,
   edit: EditContext | null | undefined,
   onClose: () => void,
@@ -96,6 +99,7 @@ function renderForm(
       return (
         <AccommodationItemForm
           dayId={dayId}
+          dayDate={dayDate}
           quote={quote}
           initial={edit?.data.category === "ACCOMMODATION" ? edit.data : undefined}
           lineItemId={edit?.lineItemId}

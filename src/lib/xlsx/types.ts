@@ -46,10 +46,12 @@ export interface ExportColumn<Row> {
   width: number;
   /** Numeric price/USD/age columns are written as real numbers, not text. */
   numeric?: boolean;
-  /** Excel number format for numeric columns (default "#,##0.00"). */
+  /** Date columns are written as real Excel dates (not text), displayed DD/MM/YYYY by default. */
+  isDate?: boolean;
+  /** Excel number format for numeric or date columns (default "#,##0.00" / "dd/mm/yyyy"). */
   numFmt?: string;
   wrap?: boolean;
-  value: (row: Row) => string | number | null;
+  value: (row: Row) => string | number | Date | null;
 }
 
 export type ExportStatus = "Active" | "Archived";
@@ -68,6 +70,16 @@ export interface AccommodationExportRow {
   currency: Currency;
   usdEquivalent: number;
   notes: string | null;
+  status?: ExportStatus;
+}
+
+/** One row per accommodation season date range — rides alongside the Accommodation sheet, same as Lodge Activities. */
+export interface AccommodationSeasonExportRow {
+  accommodation: string;
+  location: string;
+  seasonName: string;
+  startDate: Date;
+  endDate: Date;
   status?: ExportStatus;
 }
 

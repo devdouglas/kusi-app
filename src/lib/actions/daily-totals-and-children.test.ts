@@ -116,7 +116,8 @@ describe("Accommodation child age brackets (integration)", () => {
         { minAge: 4, maxAge: 11, label: "4-11" },
         { minAge: 12, maxAge: 15, label: "12-15" },
       ],
-      rates: [{ roomTypeId: "Standard", season: "LOW", mealPlan: "FB", adultSharing: 150 }],
+      seasons: [{ name: "Low Season" }],
+      rates: [{ roomTypeId: "Standard", seasonId: "Low Season", mealPlan: "FB", adultSharing: 150 }],
     });
     if (!accommodation) throw new Error("not created");
     createdAccommodationIds.push(accommodation.id);
@@ -135,11 +136,12 @@ describe("Accommodation child age brackets (integration)", () => {
       pricingBasis: "PER_PERSON",
       roomTypes: [{ id: accommodation.roomTypes[0].id, name: "Standard" }],
       childAgeBrackets: accommodation.childAgeBrackets.map((b) => ({ id: b.id, minAge: b.minAge, maxAge: b.maxAge, label: b.label })),
+      seasons: accommodation.seasons.map((s) => ({ id: s.id, name: s.name })),
       rates: [
         {
           id: rate.id,
           roomTypeId: accommodation.roomTypes[0].id,
-          season: "LOW",
+          seasonId: accommodation.seasons[0].id,
           mealPlan: "FB",
           adultSharing: 150,
           childPrices: [
@@ -167,7 +169,7 @@ describe("Accommodation child age brackets (integration)", () => {
       dayId: day.id,
       accommodationId: updated.id,
       roomTypeId: updated.roomTypes[0].id,
-      season: "LOW",
+      seasonId: updated.seasons[0].id,
       mealPlan: "FB",
       adultsSharing: 2,
       adultsSingle: 0,
@@ -187,7 +189,8 @@ describe("Accommodation child age brackets (integration)", () => {
       pricingBasis: "PER_PERSON",
       roomTypes: [{ name: "Standard" }],
       childAgeBrackets: [{ minAge: 0, maxAge: 10, label: "0-10" }],
-      rates: [{ roomTypeId: "Standard", season: "LOW", mealPlan: "FB", adultSharing: 150 }],
+      seasons: [{ name: "Low Season" }],
+      rates: [{ roomTypeId: "Standard", seasonId: "Low Season", mealPlan: "FB", adultSharing: 150 }],
     });
     if (!accommodation) throw new Error("not created");
     createdAccommodationIds.push(accommodation.id);
@@ -202,11 +205,12 @@ describe("Accommodation child age brackets (integration)", () => {
       pricingBasis: "PER_PERSON",
       roomTypes: [{ id: accommodation.roomTypes[0].id, name: "Standard" }],
       childAgeBrackets: [{ id: bracket.id, minAge: 0, maxAge: 10, label: "0-10" }],
+      seasons: accommodation.seasons.map((s) => ({ id: s.id, name: s.name })),
       rates: [
         {
           id: rate.id,
           roomTypeId: accommodation.roomTypes[0].id,
-          season: "LOW",
+          seasonId: accommodation.seasons[0].id,
           mealPlan: "FB",
           adultSharing: 150,
           childPrices: [{ bracketId: bracket.id, price: 90 }],
@@ -231,7 +235,7 @@ describe("Accommodation child age brackets (integration)", () => {
         dayId: day.id,
         accommodationId: updated.id,
         roomTypeId: updated.roomTypes[0].id,
-        season: "LOW",
+        seasonId: updated.seasons[0].id,
         mealPlan: "FB",
         adultsSharing: 1,
         adultsSingle: 0,

@@ -51,12 +51,6 @@ enum Currency {
   KES
 }
 
-enum Season {
-  LOW
-  SHOULDER
-  HIGH
-}
-
 enum MealPlan {
   NO_MEALS // No Meals
   BB // Bed & Breakfast
@@ -126,9 +120,52 @@ model Accommodation {
   rates            AccommodationRate[]
   childAgeBrackets AccommodationChildAgeBracket[]
   activities       AccommodationActivity[]
+  seasons          AccommodationSeason[]
 
   @@index([name])
   @@index([archived])
+}
+
+// A custom, accommodation-specific season (e.g. "Green Season", "Festive
+// Season") replacing the old fixed LOW/SHOULDER/HIGH enum — every
+// accommodation defines its own seasons, names and travel periods (same
+// "each supplier may differ" rationale as AccommodationChildAgeBracket).
+// Rates reference a season by this stable id (see AccommodationRate.seasonId),
+// so renaming a season never disconnects its rates, and quote line items
+// snapshot the season's name/dates at booking time so a later rename or
+// date change never alters a saved quote (see src/types/line-items.ts).
+model AccommodationSeason {
+  id              String   @id @default(cuid())
+  accommodationId String
+  name            String
+  archived        Boolean  @default(false)
+  sortOrder       Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  accommodation Accommodation                 @relation(fields: [accommodationId], references: [id], onDelete: Cascade)
+  dateRanges    AccommodationSeasonDateRange[]
+  rates         AccommodationRate[]
+
+  @@index([accommodationId])
+  @@index([archived])
+}
+
+// One of possibly several non-consecutive date ranges belonging to a
+// season (e.g. Low Season = 01/01–15/01 AND 05/08–19/08). Both bounds are
+// inclusive and date-only (@db.Date, no time-of-day component) so matching
+// an overnight stay's date never shifts across a timezone boundary.
+model AccommodationSeasonDateRange {
+  id        String   @id @default(cuid())
+  seasonId  String
+  startDate DateTime @db.Date
+  endDate   DateTime @db.Date
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  season AccommodationSeason @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+
+  @@index([seasonId])
 }
 
 // A "Lodge Activity": an activity specific to one accommodation (e.g. a
@@ -190,12 +227,14 @@ model AccommodationRoomType {
 
 // One row per (room type, season, meal plan) combination. Only the fields
 // relevant to the accommodation's pricingBasis are populated; the others
-// stay null. This mirrors the rate-entry grid in the UI directly.
+// stay null. This mirrors the rate-entry grid in the UI directly. `seasonId`
+// references the accommodation's own custom AccommodationSeason (never a
+// shared/global season) — see AccommodationSeason above.
 model AccommodationRate {
   id              String   @id @default(cuid())
   accommodationId String
   roomTypeId      String
-  season          Season
+  seasonId        String
   mealPlan        MealPlan
 
   // PER_PERSON fields (cents)
@@ -211,10 +250,12 @@ model AccommodationRate {
 
   accommodation Accommodation            @relation(fields: [accommodationId], references: [id], onDelete: Cascade)
   roomType      AccommodationRoomType    @relation(fields: [roomTypeId], references: [id], onDelete: Cascade)
+  season        AccommodationSeason      @relation(fields: [seasonId], references: [id], onDelete: Cascade)
   childRates    AccommodationChildRate[]
 
-  @@unique([roomTypeId, season, mealPlan])
+  @@unique([roomTypeId, seasonId, mealPlan])
   @@index([accommodationId])
+  @@index([seasonId])
 }
 
 // One price per (rate row, accommodation-specific child age bracket).

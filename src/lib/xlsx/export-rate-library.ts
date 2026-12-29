@@ -11,6 +11,7 @@ import {
 import type { RateMicros } from "@/lib/money";
 import {
   flattenAccommodationRates,
+  flattenAccommodationSeasons,
   flattenTransportRates,
   flattenTrainJourneys,
   flattenTransferRates,
@@ -23,6 +24,7 @@ import {
   addCategorySheet,
   addExportInfoSheet,
   accommodationColumns,
+  accommodationSeasonColumns,
   transportColumns,
   trainColumns,
   transferColumns,
@@ -49,6 +51,12 @@ export interface RateLibraryExportOptions {
 export async function exportAccommodationRates(opts: { includeArchived: boolean; rateMicros: RateMicros }) {
   const items = await listAccommodations({ includeArchived: true });
   return flattenAccommodationRates(items, opts);
+}
+
+/** Accommodation Seasons is never a standalone export category — only generated as an extra sheet alongside Accommodation, same as Lodge Activities. */
+export async function exportAccommodationSeasons(opts: { includeArchived: boolean; rateMicros: RateMicros }) {
+  const items = await listAccommodations({ includeArchived: true });
+  return flattenAccommodationSeasons(items, opts);
 }
 
 export async function exportTransportRates(opts: { includeArchived: boolean; rateMicros: RateMicros }) {
@@ -114,9 +122,11 @@ export async function buildRateLibraryWorkbook(opts: RateLibraryExportOptions): 
       case "ACCOMMODATION": {
         const rows = await exportAccommodationRates(flattenOpts);
         addCategorySheet(workbook, sheetName, accommodationColumns(includeArchived), rows);
-        // Lodge Activities are accommodation-specific data, so they ride
-        // along as their own sheet whenever Accommodation is exported,
-        // rather than being a separate top-level category to select.
+        // Seasons and Lodge Activities are accommodation-specific data, so
+        // they ride along as their own sheets whenever Accommodation is
+        // exported, rather than being separate top-level categories to select.
+        const seasonRows = await exportAccommodationSeasons(flattenOpts);
+        addCategorySheet(workbook, "Accommodation Seasons", accommodationSeasonColumns(includeArchived), seasonRows);
         const lodgeActivityRows = await exportLodgeActivities(flattenOpts);
         addCategorySheet(workbook, "Lodge Activities", lodgeActivityColumns(includeArchived), lodgeActivityRows);
         break;

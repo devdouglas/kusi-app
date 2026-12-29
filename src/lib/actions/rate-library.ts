@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { amountToCents } from "@/lib/money";
 import { revalidatePath } from "next/cache";
 import { validateBracketSet } from "@/lib/calc/child-brackets";
+import { validateAccommodationSeasonDateRanges, type NamedDateRange } from "@/lib/calc/accommodation-seasons";
 import {
   accommodationInput,
   transportRateInput,
@@ -59,6 +60,7 @@ export async function listAccommodations(opts: { search?: string; includeArchive
       rates: { include: { childRates: true } },
       childAgeBrackets: { orderBy: { sortOrder: "asc" } },
       activities: { orderBy: { name: "asc" } },
+      seasons: { orderBy: { sortOrder: "asc" }, include: { dateRanges: { orderBy: { startDate: "asc" } } } },
     },
   });
 }
@@ -71,6 +73,7 @@ export async function getAccommodation(id: string) {
       rates: { include: { childRates: true } },
       childAgeBrackets: { orderBy: { sortOrder: "asc" } },
       activities: { orderBy: { name: "asc" } },
+      seasons: { orderBy: { sortOrder: "asc" }, include: { dateRanges: { orderBy: { startDate: "asc" } } } },
     },
   });
 }
@@ -108,11 +111,59 @@ async function reconcileChildAgeBrackets(accommodationId: string, input: Accommo
   return bracketIdByLocalId;
 }
 
+/**
+ * Reconciles the submitted custom seasons (and their date ranges) against
+ * what's already stored: update existing, create new, remove missing.
+ * Validates every date range across the WHOLE accommodation first (no two
+ * ranges may overlap, regardless of which season they belong to) so a bad
+ * edit never reaches the database. Returns the local-id -> real-id map
+ * callers need to point rates at the right season.
+ */
+async function reconcileSeasons(accommodationId: string, input: AccommodationInput) {
+  const namedRanges: NamedDateRange[] = input.seasons.flatMap((s) =>
+    (s.dateRanges ?? []).map((r) => ({ seasonName: s.name, startDate: r.startDate, endDate: r.endDate }))
+  );
+  const rangeError = validateAccommodationSeasonDateRanges(namedRanges);
+  if (rangeError) throw new Error(rangeError);
+
+  const existing = await prisma.accommodationSeason.findMany({ where: { accommodationId } });
+  const existingIds = new Set(existing.map((s) => s.id));
+  const submittedIds = new Set(input.seasons.filter((s) => s.id).map((s) => s.id as string));
+
+  const toDelete = existing.filter((s) => !submittedIds.has(s.id));
+  if (toDelete.length > 0) {
+    await prisma.accommodationSeason.deleteMany({ where: { id: { in: toDelete.map((s) => s.id) } } });
+  }
+
+  const seasonIdByLocalId = new Map<string, string>();
+  for (let i = 0; i < input.seasons.length; i++) {
+    const s = input.seasons[i];
+    const archived = s.archived ?? false;
+    const seasonId =
+      s.id && existingIds.has(s.id)
+        ? (await prisma.accommodationSeason.update({ where: { id: s.id }, data: { name: s.name, archived, sortOrder: i } })).id
+        : (await prisma.accommodationSeason.create({ data: { accommodationId, name: s.name, archived, sortOrder: i } })).id;
+    seasonIdByLocalId.set(s.id ?? s.name, seasonId);
+
+    // Date ranges are edited as a whole per season — full replace, same
+    // approach as the accommodation rate grid.
+    await prisma.accommodationSeasonDateRange.deleteMany({ where: { seasonId } });
+    const dateRanges = s.dateRanges ?? [];
+    if (dateRanges.length > 0) {
+      await prisma.accommodationSeasonDateRange.createMany({
+        data: dateRanges.map((r) => ({ seasonId, startDate: r.startDate, endDate: r.endDate })),
+      });
+    }
+  }
+  return seasonIdByLocalId;
+}
+
 async function writeAccommodationRates(
   accommodationId: string,
   input: AccommodationInput,
   roomTypeIdByLocalId: Map<string, string>,
-  bracketIdByLocalId: Map<string, string>
+  bracketIdByLocalId: Map<string, string>,
+  seasonIdByLocalId: Map<string, string>
 ) {
   // Replace all rates for this accommodation with the submitted set — the
   // rate grid is edited as a whole, so a full replace is simpler and safer
@@ -121,6 +172,7 @@ async function writeAccommodationRates(
 
   for (const r of input.rates) {
     const roomTypeId = roomTypeIdByLocalId.get(r.roomTypeId) ?? r.roomTypeId;
+    const seasonId = seasonIdByLocalId.get(r.seasonId) ?? r.seasonId;
 
     if (input.pricingBasis === "PER_PERSON") {
       if (r.adultSharing == null) continue;
@@ -128,7 +180,7 @@ async function writeAccommodationRates(
         data: {
           accommodationId,
           roomTypeId,
-          season: r.season,
+          seasonId,
           mealPlan: r.mealPlan,
           adultSharingCents: amountToCents(r.adultSharing),
           singleCents: r.single != null ? amountToCents(r.single) : null,
@@ -150,7 +202,7 @@ async function writeAccommodationRates(
         data: {
           accommodationId,
           roomTypeId,
-          season: r.season,
+          seasonId,
           mealPlan: r.mealPlan,
           standardRoomCents: amountToCents(r.standardRoom),
           singleRoomCents: r.singleRoom != null ? amountToCents(r.singleRoom) : null,
@@ -188,7 +240,8 @@ export async function createAccommodation(raw: AccommodationInput) {
   });
 
   const bracketIdByLocalId = await reconcileChildAgeBrackets(accommodation.id, input);
-  await writeAccommodationRates(accommodation.id, input, roomTypeIdByLocalId, bracketIdByLocalId);
+  const seasonIdByLocalId = await reconcileSeasons(accommodation.id, input);
+  await writeAccommodationRates(accommodation.id, input, roomTypeIdByLocalId, bracketIdByLocalId, seasonIdByLocalId);
   revalidateLibrary();
   return getAccommodation(accommodation.id);
 }
@@ -237,7 +290,8 @@ export async function updateAccommodation(id: string, raw: AccommodationInput) {
   }
 
   const bracketIdByLocalId = await reconcileChildAgeBrackets(id, input);
-  await writeAccommodationRates(id, input, roomTypeIdByLocalId, bracketIdByLocalId);
+  const seasonIdByLocalId = await reconcileSeasons(id, input);
+  await writeAccommodationRates(id, input, roomTypeIdByLocalId, bracketIdByLocalId, seasonIdByLocalId);
   revalidateLibrary();
   return getAccommodation(id);
 }
@@ -277,12 +331,28 @@ export async function duplicateAccommodation(id: string) {
     bracketMap.set(bracket.id, created.id);
   }
 
+  const seasonMap = new Map<string, string>();
+  for (const season of source.seasons) {
+    const created = await prisma.accommodationSeason.create({
+      data: {
+        accommodationId: copy.id,
+        name: season.name,
+        archived: season.archived,
+        sortOrder: season.sortOrder,
+        dateRanges: {
+          create: season.dateRanges.map((r) => ({ startDate: r.startDate, endDate: r.endDate })),
+        },
+      },
+    });
+    seasonMap.set(season.id, created.id);
+  }
+
   for (const r of source.rates) {
     const rate = await prisma.accommodationRate.create({
       data: {
         accommodationId: copy.id,
         roomTypeId: roomTypeMap.get(r.roomTypeId)!,
-        season: r.season,
+        seasonId: seasonMap.get(r.seasonId)!,
         mealPlan: r.mealPlan,
         adultSharingCents: r.adultSharingCents,
         singleCents: r.singleCents,

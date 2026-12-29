@@ -35,10 +35,11 @@ beforeAll(async () => {
     pricingBasis: "PER_PERSON",
     roomTypes: [{ name: "Standard" }],
     childAgeBrackets: [{ minAge: 0, maxAge: 4, label: "Under 5" }, { minAge: 5, maxAge: 15, label: "5-15" }],
+    seasons: [{ name: "High Season", dateRanges: [{ startDate: new Date("2027-07-01"), endDate: new Date("2027-10-31") }] }],
     rates: [
       {
         roomTypeId: "Standard",
-        season: "HIGH",
+        seasonId: "High Season",
         mealPlan: "FB",
         adultSharing: 220,
         single: 300,
@@ -102,11 +103,11 @@ async function buildAndReload(...args: Parameters<typeof buildRateLibraryWorkboo
 }
 
 describe("Rate Library Excel export", () => {
-  it("exports a single category as one worksheet, plus the Export Info sheet (and Lodge Activities, since Accommodation carries its own activities sheet)", async () => {
+  it("exports a single category as one worksheet, plus the Export Info sheet (and Accommodation Seasons / Lodge Activities, since Accommodation carries its own extra sheets)", async () => {
     const rateMicros = await getExchangeRateMicros();
     const wb = await buildAndReload({ categories: ["ACCOMMODATION"], includeArchived: false, rateMicros });
 
-    expect(wb.worksheets.map((s) => s.name)).toEqual(["Export Info", "Accommodation", "Lodge Activities"]);
+    expect(wb.worksheets.map((s) => s.name)).toEqual(["Export Info", "Accommodation", "Accommodation Seasons", "Lodge Activities"]);
   });
 
   it("exports several selected categories as their own worksheets, in Rate Library tab order regardless of selection order", async () => {
@@ -121,6 +122,7 @@ describe("Rate Library Excel export", () => {
     expect(wb.worksheets.map((s) => s.name)).toEqual([
       "Export Info",
       "Accommodation",
+      "Accommodation Seasons",
       "Lodge Activities",
       "Activities",
       "Domestic Flights",
@@ -143,11 +145,12 @@ describe("Rate Library Excel export", () => {
       rateMicros,
     });
 
-    expect(wb.worksheets).toHaveLength(9); // Export Info + 7 categories + Lodge Activities (rides along with Accommodation)
+    expect(wb.worksheets).toHaveLength(10); // Export Info + 7 categories + Accommodation Seasons + Lodge Activities (ride along with Accommodation)
     const labels = Object.values(EXPORT_CATEGORY_LABELS);
     expect(wb.worksheets.map((s) => s.name)).toEqual([
       "Export Info",
       "Accommodation",
+      "Accommodation Seasons",
       "Lodge Activities",
       ...labels.slice(1),
     ]);
@@ -229,6 +232,28 @@ describe("Rate Library Excel export", () => {
     const rateMicros = await getExchangeRateMicros();
     const wb = await buildAndReload({ categories: ["TRAIN"], includeArchived: false, rateMicros });
     expect(wb.getWorksheet("Lodge Activities")).toBeUndefined();
+  });
+
+  it("generates an Accommodation Seasons sheet with real Excel date values, DD/MM/YYYY formatted", async () => {
+    const rateMicros = await getExchangeRateMicros();
+    const wb = await buildAndReload({ categories: ["ACCOMMODATION"], includeArchived: false, rateMicros });
+    const sheet = wb.getWorksheet("Accommodation Seasons")!;
+
+    const header = (sheet.getRow(1).values as unknown[]).slice(1).map(String);
+    expect(header).toEqual(["Accommodation", "Location", "Season Name", "Start Date", "End Date"]);
+
+    const seasonNameCol = header.indexOf("Season Name") + 1;
+    const startCol = header.indexOf("Start Date") + 1;
+    const row = sheet.getRow(2);
+    expect(String(row.getCell(seasonNameCol).value)).toBe("High Season");
+    expect(row.getCell(startCol).value).toBeInstanceOf(Date);
+    expect(sheet.getColumn(startCol).numFmt).toBe("dd/mm/yyyy");
+  });
+
+  it("does not generate an Accommodation Seasons sheet when Accommodation is not selected for export", async () => {
+    const rateMicros = await getExchangeRateMicros();
+    const wb = await buildAndReload({ categories: ["TRAIN"], includeArchived: false, rateMicros });
+    expect(wb.getWorksheet("Accommodation Seasons")).toBeUndefined();
   });
 
   it("represents the current exchange rate correctly on the Export Info sheet", async () => {

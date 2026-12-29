@@ -32,10 +32,11 @@ describe("Rate Library snapshot (spec section 63)", () => {
       pricingBasis: "PER_PERSON",
       roomTypes: [{ name: "Standard Room" }],
       childAgeBrackets: [],
+      seasons: [{ name: "Low Season" }],
       rates: [
         {
           roomTypeId: "Standard Room",
-          season: "LOW",
+          seasonId: "Low Season",
           mealPlan: "FB",
           adultSharing: 100,
         },
@@ -60,7 +61,7 @@ describe("Rate Library snapshot (spec section 63)", () => {
       dayId: day.id,
       accommodationId: accommodation.id,
       roomTypeId: accommodation.roomTypes[0].id,
-      season: "LOW",
+      seasonId: accommodation.seasons[0].id,
       mealPlan: "FB",
       adultsSharing: 2,
       adultsSingle: 0,
@@ -79,10 +80,11 @@ describe("Rate Library snapshot (spec section 63)", () => {
       pricingBasis: "PER_PERSON",
       roomTypes: [{ id: accommodation.roomTypes[0].id, name: "Standard Room" }],
       childAgeBrackets: [],
+      seasons: accommodation.seasons.map((s) => ({ id: s.id, name: s.name })),
       rates: [
         {
           roomTypeId: accommodation.roomTypes[0].id,
-          season: "LOW",
+          seasonId: accommodation.seasons[0].id,
           mealPlan: "FB",
           adultSharing: 120,
         },
@@ -107,8 +109,9 @@ describe("Exchange rate snapshot (spec section 63)", () => {
       pricingBasis: "PER_PERSON",
       roomTypes: [{ name: "Standard Room" }],
       childAgeBrackets: [],
+      seasons: [{ name: "Low Season" }],
       rates: [
-        { roomTypeId: "Standard Room", season: "LOW", mealPlan: "FB", adultSharing: 13000 },
+        { roomTypeId: "Standard Room", seasonId: "Low Season", mealPlan: "FB", adultSharing: 13000 },
       ],
     });
     if (!accommodation) throw new Error("accommodation not created");
@@ -130,7 +133,7 @@ describe("Exchange rate snapshot (spec section 63)", () => {
       dayId: day.id,
       accommodationId: accommodation.id,
       roomTypeId: accommodation.roomTypes[0].id,
-      season: "LOW",
+      seasonId: accommodation.seasons[0].id,
       mealPlan: "FB",
       adultsSharing: 1,
       adultsSingle: 0,

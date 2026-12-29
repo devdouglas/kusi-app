@@ -31,6 +31,7 @@ export function QuoteBuilderClient({
 
   const [addItemDayId, setAddItemDayId] = useState<string | null>(null);
   const [editContext, setEditContext] = useState<{ dayId: string; edit: EditContext } | null>(null);
+  const dayDateById = useMemo(() => new Map(days.map((day) => [day.id, day.date])), [days]);
   const [showHeaderForm, setShowHeaderForm] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -221,6 +222,7 @@ export function QuoteBuilderClient({
       {addItemDayId && (
         <AddItemModal
           dayId={addItemDayId}
+          dayDate={dayDateById.get(addItemDayId)!}
           quote={quoteContext}
           onClose={() => setAddItemDayId(null)}
           onSaved={() => {
@@ -233,6 +235,7 @@ export function QuoteBuilderClient({
       {editContext && (
         <AddItemModal
           dayId={editContext.dayId}
+          dayDate={dayDateById.get(editContext.dayId)!}
           quote={quoteContext}
           edit={editContext.edit}
           onClose={() => setEditContext(null)}

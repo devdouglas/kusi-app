@@ -1,12 +1,10 @@
 import type { TransportRate, TrainJourney, TransferRate, ActivityRate, FlightRate } from "@prisma/client";
 import { centsToAmount, toUsdCents, type RateMicros } from "@/lib/money";
 import {
-  SEASON_LABELS,
   MEAL_PLAN_LABELS,
   VEHICLE_TYPE_LABELS,
   LODGE_ACTIVITY_PRICING_BASIS_LABELS,
   ACTIVITY_PRICING_BASIS_LABELS,
-  type Season,
   type MealPlan,
 } from "@/types/line-items";
 import { bracketLabel } from "@/lib/calc/child-brackets";
@@ -14,6 +12,7 @@ import type { AccommodationRecord } from "@/components/rate-library/accommodatio
 import type { ParkRecord } from "@/components/rate-library/park-form";
 import type {
   AccommodationExportRow,
+  AccommodationSeasonExportRow,
   TransportExportRow,
   TrainExportRow,
   TransferExportRow,
@@ -56,13 +55,14 @@ export function flattenAccommodationRates(
 
     const roomTypeById = new Map(acc.roomTypes.map((rt) => [rt.id, rt.name]));
     const bracketById = new Map(acc.childAgeBrackets.map((b) => [b.id, b]));
+    const seasonById = new Map(acc.seasons.map((s) => [s.id, s.name]));
 
     for (const rate of acc.rates) {
       const base = {
         accommodation: acc.name,
         location: acc.location,
         roomType: roomTypeById.get(rate.roomTypeId) ?? "—",
-        season: SEASON_LABELS[rate.season as Season],
+        season: seasonById.get(rate.seasonId) ?? "—",
         mealPlan: MEAL_PLAN_LABELS[rate.mealPlan as MealPlan],
         pricingBasis: acc.pricingBasis === "PER_PERSON" ? "Per Person" : "Per Room",
         currency: acc.currency,
@@ -101,6 +101,36 @@ export function flattenAccommodationRates(
     }
   }
 
+  return rows;
+}
+
+/** One row per accommodation season date range — never one per rate, so a season with several non-consecutive ranges still prices once. */
+export function flattenAccommodationSeasons(
+  items: AccommodationRecord[],
+  { includeArchived }: ArchivableOpts
+): AccommodationSeasonExportRow[] {
+  const rows: AccommodationSeasonExportRow[] = [];
+  for (const acc of items) {
+    if (!includeArchived && acc.archived) continue;
+    for (const season of acc.seasons) {
+      if (!includeArchived && season.archived) continue;
+      for (const range of season.dateRanges) {
+        rows.push(
+          withStatus<AccommodationSeasonExportRow>(
+            {
+              accommodation: acc.name,
+              location: acc.location,
+              seasonName: season.name,
+              startDate: range.startDate,
+              endDate: range.endDate,
+            },
+            season.archived,
+            includeArchived
+          )
+        );
+      }
+    }
+  }
   return rows;
 }
 

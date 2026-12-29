@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { createAccommodation, updateAccommodation } from "@/lib/actions/rate-library";
 import { validateBracketSet } from "@/lib/calc/child-brackets";
+import { validateAccommodationSeasonDateRanges, duplicateSeasonDraft, type NamedDateRange } from "@/lib/calc/accommodation-seasons";
 import { centsToAmount, type Currency } from "@/lib/money";
-import { SEASON_LABELS, MEAL_PLAN_LABELS, type Season, type MealPlan, type PricingBasis } from "@/types/line-items";
+import { MEAL_PLAN_LABELS, type MealPlan, type PricingBasis } from "@/types/line-items";
 import { Button } from "@/components/ui/button";
 import { CollapsibleSection } from "@/components/ui/collapsible-section";
 import { Input, Label, Select, Textarea } from "@/components/ui/field";
@@ -21,10 +22,17 @@ export interface AccommodationRecord {
   archived: boolean;
   roomTypes: { id: string; name: string; sortOrder: number }[];
   childAgeBrackets: { id: string; minAge: number; maxAge: number; label: string | null; sortOrder: number }[];
+  seasons: {
+    id: string;
+    name: string;
+    archived: boolean;
+    sortOrder: number;
+    dateRanges: { id: string; startDate: Date; endDate: Date }[];
+  }[];
   rates: {
     id: string;
     roomTypeId: string;
-    season: Season;
+    seasonId: string;
     mealPlan: MealPlan;
     adultSharingCents: number | null;
     singleCents: number | null;
@@ -47,10 +55,23 @@ interface BracketRow {
   label: string;
 }
 
+interface DateRangeRow {
+  key: string;
+  startDate: string;
+  endDate: string;
+}
+
+interface SeasonRow {
+  key: string;
+  name: string;
+  archived: boolean;
+  dateRanges: DateRangeRow[];
+}
+
 interface RateRow {
   key: string;
   roomTypeKey: string;
-  season: Season;
+  seasonKey: string;
   mealPlan: MealPlan;
   adultSharing: string;
   single: string;
@@ -60,13 +81,17 @@ interface RateRow {
   singleRoom: string;
 }
 
-const SEASONS: Season[] = ["LOW", "SHOULDER", "HIGH"];
 const MEAL_PLANS: MealPlan[] = ["NO_MEALS", "BB", "HB", "FB", "FI"];
 
 let tempKeyCounter = 0;
 function tempKey() {
   tempKeyCounter += 1;
   return `new-${Date.now()}-${tempKeyCounter}`;
+}
+
+/** "2027-01-15" for an <input type="date">. */
+function toDateInputValue(d: Date): string {
+  return new Date(d).toISOString().slice(0, 10);
 }
 
 function toRoomTypeRows(initial: AccommodationRecord | null): RoomTypeRow[] {
@@ -84,12 +109,22 @@ function toBracketRows(initial: AccommodationRecord | null): BracketRow[] {
   }));
 }
 
+function toSeasonRows(initial: AccommodationRecord | null): SeasonRow[] {
+  if (!initial) return [];
+  return initial.seasons.map((s) => ({
+    key: s.id,
+    name: s.name,
+    archived: s.archived,
+    dateRanges: s.dateRanges.map((r) => ({ key: r.id, startDate: toDateInputValue(r.startDate), endDate: toDateInputValue(r.endDate) })),
+  }));
+}
+
 function toRateRows(initial: AccommodationRecord | null): RateRow[] {
   if (!initial) return [];
   return initial.rates.map((r) => ({
     key: r.id,
     roomTypeKey: r.roomTypeId,
-    season: r.season,
+    seasonKey: r.seasonId,
     mealPlan: r.mealPlan,
     adultSharing: r.adultSharingCents != null ? String(centsToAmount(r.adultSharingCents)) : "",
     single: r.singleCents != null ? String(centsToAmount(r.singleCents)) : "",
@@ -117,8 +152,10 @@ export function AccommodationForm({
   const [pricingBasis, setPricingBasis] = useState<PricingBasis>(initial?.pricingBasis ?? "PER_PERSON");
   const [roomTypes, setRoomTypes] = useState<RoomTypeRow[]>(() => toRoomTypeRows(initial));
   const [brackets, setBrackets] = useState<BracketRow[]>(() => toBracketRows(initial));
+  const [seasons, setSeasons] = useState<SeasonRow[]>(() => toSeasonRows(initial));
   const [rates, setRates] = useState<RateRow[]>(() => toRateRows(initial));
   const [activities, setActivities] = useState<AccommodationActivityRecord[]>(() => initial?.activities ?? []);
+  const [openSeasons, setOpenSeasons] = useState<Set<string>>(() => new Set(toSeasonRows(initial).map((s) => s.key)));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -149,13 +186,65 @@ export function AccommodationForm({
     );
   }
 
+  function addSeason() {
+    const key = tempKey();
+    setSeasons((rows) => [...rows, { key, name: "", archived: false, dateRanges: [{ key: tempKey(), startDate: "", endDate: "" }] }]);
+    setOpenSeasons((open) => new Set(open).add(key));
+  }
+  function updateSeason(key: string, patch: Partial<Omit<SeasonRow, "dateRanges">>) {
+    setSeasons((rows) => rows.map((s) => (s.key === key ? { ...s, ...patch } : s)));
+  }
+  function removeSeason(key: string) {
+    setSeasons((rows) => rows.filter((s) => s.key !== key));
+    setRates((rows) => rows.filter((r) => r.seasonKey !== key));
+  }
+  function duplicateSeason(key: string) {
+    const source = seasons.find((s) => s.key === key);
+    if (!source) return;
+    const { season: newSeason, rates: newRates } = duplicateSeasonDraft(source, rates, tempKey);
+    setSeasons((rows) => [...rows, { ...newSeason, archived: false }]);
+    // Carry over every rate already entered for this season, so prices
+    // don't need to be re-typed for the new period/year — only the dates
+    // (and, if needed, the prices) need updating afterwards.
+    setRates((rows) => [...rows, ...newRates]);
+    setOpenSeasons((open) => new Set(open).add(newSeason.key));
+  }
+  function toggleSeasonOpen(key: string) {
+    setOpenSeasons((open) => {
+      const next = new Set(open);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  function addDateRange(seasonKey: string) {
+    setSeasons((rows) =>
+      rows.map((s) => (s.key === seasonKey ? { ...s, dateRanges: [...s.dateRanges, { key: tempKey(), startDate: "", endDate: "" }] } : s))
+    );
+  }
+  function updateDateRange(seasonKey: string, rangeKey: string, patch: Partial<DateRangeRow>) {
+    setSeasons((rows) =>
+      rows.map((s) =>
+        s.key === seasonKey
+          ? { ...s, dateRanges: s.dateRanges.map((r) => (r.key === rangeKey ? { ...r, ...patch } : r)) }
+          : s
+      )
+    );
+  }
+  function removeDateRange(seasonKey: string, rangeKey: string) {
+    setSeasons((rows) =>
+      rows.map((s) => (s.key === seasonKey ? { ...s, dateRanges: s.dateRanges.filter((r) => r.key !== rangeKey) } : s))
+    );
+  }
+
   function addRateRow() {
     setRates((rows) => [
       ...rows,
       {
         key: tempKey(),
         roomTypeKey: roomTypes[0]?.key ?? "",
-        season: "LOW",
+        seasonKey: seasons[0]?.key ?? "",
         mealPlan: "BB",
         adultSharing: "",
         single: "",
@@ -183,6 +272,10 @@ export function AccommodationForm({
       setError("Every room type needs a name.");
       return;
     }
+    if (seasons.some((s) => !s.name.trim())) {
+      setError("Every season needs a name.");
+      return;
+    }
 
     const parsedBrackets = brackets.map((b) => ({
       id: b.key,
@@ -198,6 +291,15 @@ export function AccommodationForm({
       }
     }
 
+    const namedRanges: NamedDateRange[] = seasons.flatMap((s) =>
+      s.dateRanges.map((r) => ({ seasonName: s.name.trim(), startDate: new Date(r.startDate), endDate: new Date(r.endDate) }))
+    );
+    const rangeError = validateAccommodationSeasonDateRanges(namedRanges);
+    if (rangeError) {
+      setError(rangeError);
+      return;
+    }
+
     setSaving(true);
     try {
       const payload = {
@@ -208,9 +310,15 @@ export function AccommodationForm({
         pricingBasis,
         roomTypes: roomTypes.map((rt) => ({ id: rt.key, name: rt.name.trim() })),
         childAgeBrackets: pricingBasis === "PER_PERSON" ? parsedBrackets : [],
+        seasons: seasons.map((s) => ({
+          id: s.key,
+          name: s.name.trim(),
+          archived: s.archived,
+          dateRanges: s.dateRanges.map((r) => ({ id: r.key, startDate: new Date(r.startDate), endDate: new Date(r.endDate) })),
+        })),
         rates: rates.map((r) => ({
           roomTypeId: r.roomTypeKey,
-          season: r.season,
+          seasonId: r.seasonKey,
           mealPlan: r.mealPlan,
           adultSharing: pricingBasis === "PER_PERSON" && r.adultSharing !== "" ? Number(r.adultSharing) : undefined,
           single: pricingBasis === "PER_PERSON" && r.single !== "" ? Number(r.single) : undefined,
@@ -235,6 +343,14 @@ export function AccommodationForm({
     } finally {
       setSaving(false);
     }
+  }
+
+  // Archived seasons stay selectable on whichever rate rows already use
+  // them (so existing data keeps working), but are hidden from the "pick a
+  // season" options everywhere else — same pattern as archived Lodge
+  // Activities.
+  function seasonOptionsFor(currentSeasonKey: string) {
+    return seasons.filter((s) => !s.archived || s.key === currentSeasonKey);
   }
 
   return (
@@ -359,15 +475,126 @@ export function AccommodationForm({
           )}
 
           <CollapsibleSection
+            title="Seasons & Date Ranges"
+            summary={`${seasons.length} season${seasons.length === 1 ? "" : "s"}`}
+            headerActions={
+              <Button type="button" size="sm" variant="secondary" onClick={addSeason}>
+                + Add Season
+              </Button>
+            }
+          >
+            {seasons.length === 0 ? (
+              <p className="text-[13px] text-muted">
+                No seasons yet — add one for every distinct rate period this accommodation uses (e.g. &ldquo;Low
+                Season&rdquo;, &ldquo;Green Season&rdquo;, &ldquo;Festive Season&rdquo;). Names and travel periods are
+                entirely up to you.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {seasons.map((s) => {
+                  const open = openSeasons.has(s.key);
+                  return (
+                    <div key={s.key} className="rounded-xl border border-border">
+                      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-sage-50 px-3 py-2">
+                        <button
+                          type="button"
+                          onClick={() => toggleSeasonOpen(s.key)}
+                          aria-expanded={open}
+                          aria-label={open ? "Collapse season" : "Expand season"}
+                          className="shrink-0 text-muted"
+                        >
+                          <svg
+                            viewBox="0 0 20 20"
+                            fill="none"
+                            className={"h-4 w-4 transition-transform " + (open ? "rotate-90" : "")}
+                            aria-hidden="true"
+                          >
+                            <path d="M7 5l6 5-6 5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <Input
+                            value={s.name}
+                            onChange={(e) => updateSeason(s.key, { name: e.target.value })}
+                            placeholder="Season name, e.g. Green Season"
+                            className="bg-white"
+                          />
+                        </div>
+                        <span className="shrink-0 text-[12px] text-muted">
+                          {s.dateRanges.length} date range{s.dateRanges.length === 1 ? "" : "s"}
+                          {s.archived ? " · Archived" : ""}
+                        </span>
+                        <Button type="button" size="sm" variant="ghost" onClick={() => duplicateSeason(s.key)}>
+                          Duplicate
+                        </Button>
+                        <Button type="button" size="sm" variant="ghost" onClick={() => updateSeason(s.key, { archived: !s.archived })}>
+                          {s.archived ? "Unarchive" : "Archive"}
+                        </Button>
+                        <Button type="button" size="sm" variant="ghost" onClick={() => removeSeason(s.key)}>
+                          Remove
+                        </Button>
+                      </div>
+                      {open && (
+                        <div className="space-y-2 p-3">
+                          {s.dateRanges.length === 0 ? (
+                            <p className="text-[13px] text-muted">
+                              No date ranges yet — this season will remain available to select manually in the Quote
+                              Builder, but won&apos;t be chosen automatically until you add one.
+                            </p>
+                          ) : (
+                            <div className="space-y-2">
+                              {s.dateRanges.map((r) => (
+                                <div key={r.key} className="flex items-center gap-2">
+                                  <Input
+                                    type="date"
+                                    value={r.startDate}
+                                    onChange={(e) => updateDateRange(s.key, r.key, { startDate: e.target.value })}
+                                    className="w-40"
+                                  />
+                                  <span className="text-muted">–</span>
+                                  <Input
+                                    type="date"
+                                    value={r.endDate}
+                                    onChange={(e) => updateDateRange(s.key, r.key, { endDate: e.target.value })}
+                                    className="w-40"
+                                  />
+                                  <Button type="button" size="sm" variant="ghost" onClick={() => removeDateRange(s.key, r.key)}>
+                                    Remove
+                                  </Button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <Button type="button" size="sm" variant="secondary" onClick={() => addDateRange(s.key)}>
+                            + Add Date Range
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </CollapsibleSection>
+
+          <CollapsibleSection
             title={`Rates (${currency})`}
             summary={`${rates.length} row${rates.length === 1 ? "" : "s"}`}
             headerActions={
-              <Button type="button" size="sm" variant="secondary" onClick={addRateRow} disabled={roomTypes.length === 0}>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={addRateRow}
+                disabled={roomTypes.length === 0 || seasons.length === 0}
+              >
                 + Add rate row
               </Button>
             }
           >
-            {rates.length === 0 ? (
+            {seasons.length === 0 ? (
+              <p className="text-[13px] text-muted">Add at least one season above before entering rates.</p>
+            ) : rates.length === 0 ? (
               <p className="text-[13px] text-muted">
                 No rates yet — add a row for each room type / season / meal plan combination you have a price for.
               </p>
@@ -417,13 +644,14 @@ export function AccommodationForm({
                         </td>
                         <td className="px-3 py-2">
                           <Select
-                            value={row.season}
-                            onChange={(e) => updateRateRow(row.key, { season: e.target.value as Season })}
-                            className="min-w-28 py-1.5"
+                            value={row.seasonKey}
+                            onChange={(e) => updateRateRow(row.key, { seasonKey: e.target.value })}
+                            className="min-w-32 py-1.5"
                           >
-                            {SEASONS.map((s) => (
-                              <option key={s} value={s}>
-                                {SEASON_LABELS[s]}
+                            {seasonOptionsFor(row.seasonKey).map((s) => (
+                              <option key={s.key} value={s.key}>
+                                {s.name || "(unnamed)"}
+                                {s.archived ? " (archived)" : ""}
                               </option>
                             ))}
                           </Select>

@@ -3,7 +3,7 @@ import type { DerivedQuote, DerivedDay, DerivedLineItem } from "@/lib/quote/deri
 import { formatMoney, formatUsd } from "@/lib/money";
 import { formatFullDate } from "@/lib/calc/trip-dates";
 import { formatChildrenSummary } from "@/lib/calc/children";
-import { CATEGORY_LABELS, MEAL_PLAN_LABELS, SEASON_LABELS, isLegacyPerPersonBasis } from "@/types/line-items";
+import { CATEGORY_LABELS, MEAL_PLAN_LABELS, accommodationSeasonLabel, isLegacyPerPersonBasis } from "@/types/line-items";
 
 const SAGE = "8A9270";
 const CHARCOAL = "2B2B27";
@@ -33,7 +33,7 @@ export function lineItemDescription(li: DerivedLineItem): string[] {
   switch (d.category) {
     case "ACCOMMODATION": {
       const title = `${d.accommodationName} — ${d.roomTypeName}`;
-      const lines = [title, `${MEAL_PLAN_LABELS[d.mealPlan]} — ${SEASON_LABELS[d.season]}`];
+      const lines = [title, `${MEAL_PLAN_LABELS[d.mealPlan]} — ${accommodationSeasonLabel(d)}`];
       if (!isLegacyPerPersonBasis(d.basis) && d.basis.pricingBasis === "PER_PERSON") {
         for (const bracket of d.basis.childBrackets) {
           lines.push(formatBracketLine(bracket.ages, bracket.priceCents, d.currency));

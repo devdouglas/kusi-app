@@ -5,12 +5,12 @@ import { addAccommodationLineItem, updateAccommodationLineItem } from "@/lib/act
 import { listAccommodations, getAccommodation } from "@/lib/actions/rate-library";
 import { computeAccommodationPerPersonWithChildren, computeAccommodationPerRoom } from "@/lib/calc/accommodation";
 import { bracketLabel } from "@/lib/calc/child-brackets";
+import { matchDateToSeasons, formatDateDDMMYYYY } from "@/lib/calc/accommodation-seasons";
 import { formatMoney, amountToCents, toUsdCents, type Currency } from "@/lib/money";
 import {
-  SEASON_LABELS,
   MEAL_PLAN_LABELS,
   isLegacyPerPersonBasis,
-  type Season,
+  SEASON_LABELS,
   type MealPlan,
   type AccommodationLineData,
 } from "@/types/line-items";
@@ -21,9 +21,20 @@ import { MoneyField } from "@/components/ui/money-field";
 import { SearchableSelect, type SearchableSelectOption } from "@/components/ui/searchable-select";
 
 type AccommodationDetail = NonNullable<Awaited<ReturnType<typeof getAccommodation>>>;
+type SeasonDetail = AccommodationDetail["seasons"][number];
+
+/** The one season (if exactly one) whose configured date ranges contain `date` — archived seasons are never auto-selected. */
+function autoMatchSeason(acc: AccommodationDetail, date: Date): SeasonDetail | null {
+  const matches = matchDateToSeasons(
+    date,
+    acc.seasons.filter((s) => !s.archived)
+  );
+  return matches.length === 1 ? matches[0].season : null;
+}
 
 export function AccommodationItemForm({
   dayId,
+  dayDate,
   quote,
   initial,
   lineItemId,
@@ -31,6 +42,7 @@ export function AccommodationItemForm({
   onSaved,
 }: {
   dayId: string;
+  dayDate: Date;
   quote: { rateMicros: number; adults: number; childAges: number[] };
   initial?: AccommodationLineData;
   lineItemId?: string;
@@ -40,7 +52,9 @@ export function AccommodationItemForm({
   const [accommodation, setAccommodation] = useState<AccommodationDetail | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(!!initial);
   const [roomTypeId, setRoomTypeId] = useState(initial?.roomTypeId ?? "");
-  const [comboKey, setComboKey] = useState(initial ? `${initial.season}__${initial.mealPlan}` : "");
+  const [seasonId, setSeasonId] = useState("");
+  const [isManualSeasonSelection, setIsManualSeasonSelection] = useState(initial?.isManualSeasonSelection ?? false);
+  const [mealPlan, setMealPlan] = useState<MealPlan | "">(initial?.mealPlan ?? "");
   const initialPerPerson =
     initial && !isLegacyPerPersonBasis(initial.basis) && initial.basis.pricingBasis === "PER_PERSON" ? initial.basis : null;
   const [adultsSharing, setAdultsSharing] = useState(initialPerPerson?.adultsSharing ?? quote.adults);
@@ -67,7 +81,16 @@ export function AccommodationItemForm({
     let cancelled = false;
     getAccommodation(initial.accommodationId).then((full) => {
       if (cancelled) return;
-      if (full) setAccommodation(full);
+      if (full) {
+        setAccommodation(full);
+        // Legacy quotes (saved before custom seasons existed) only have the
+        // old fixed `season` code, not a seasonId — bridge by matching the
+        // migrated season's name, which was set to the old fixed label
+        // exactly (see the add_custom_accommodation_seasons migration).
+        const resolvedSeasonId =
+          initial.seasonId ?? full.seasons.find((s) => s.name === (initial.season ? SEASON_LABELS[initial.season] : null))?.id ?? "";
+        setSeasonId(resolvedSeasonId);
+      }
       setLoadingInitial(false);
     });
     return () => {
@@ -88,19 +111,47 @@ export function AccommodationItemForm({
     if (!full) return;
     setAccommodation(full);
     setRoomTypeId(full.roomTypes[0]?.id ?? "");
-    setComboKey("");
+    setMealPlan("");
+    const auto = autoMatchSeason(full, dayDate);
+    setSeasonId(auto?.id ?? "");
+    setIsManualSeasonSelection(false);
   }
 
   const roomTypeOptions = accommodation?.roomTypes ?? [];
 
-  const comboOptions = useMemo(() => {
-    if (!accommodation || !roomTypeId) return [];
-    return accommodation.rates
-      .filter((r) => r.roomTypeId === roomTypeId)
-      .map((r) => ({ key: `${r.season}__${r.mealPlan}`, season: r.season, mealPlan: r.mealPlan, rate: r }));
-  }, [accommodation, roomTypeId]);
+  // Archived seasons stay available if a saved line item already used one,
+  // but are hidden from fresh selection — same pattern as the Rate Library.
+  const seasonOptions = useMemo(() => {
+    if (!accommodation) return [];
+    return accommodation.seasons.filter((s) => !s.archived || s.id === seasonId);
+  }, [accommodation, seasonId]);
 
-  const selectedRate = comboOptions.find((c) => c.key === comboKey)?.rate ?? null;
+  const autoMatchedSeason = useMemo(() => (accommodation ? autoMatchSeason(accommodation, dayDate) : null), [accommodation, dayDate]);
+  const noSeasonConfigured = accommodation != null && seasonId === "" && autoMatchedSeason == null;
+
+  function handleSeasonChange(id: string) {
+    setSeasonId(id);
+    setIsManualSeasonSelection(id !== (autoMatchedSeason?.id ?? ""));
+    setMealPlan("");
+  }
+  function useAutomaticSeason() {
+    if (!autoMatchedSeason) return;
+    setSeasonId(autoMatchedSeason.id);
+    setIsManualSeasonSelection(false);
+  }
+
+  const mealPlanOptions = useMemo(() => {
+    if (!accommodation || !roomTypeId || !seasonId) return [];
+    const plans = new Set(accommodation.rates.filter((r) => r.roomTypeId === roomTypeId && r.seasonId === seasonId).map((r) => r.mealPlan));
+    return Array.from(plans);
+  }, [accommodation, roomTypeId, seasonId]);
+
+  const missingRate = accommodation != null && roomTypeId !== "" && seasonId !== "" && mealPlanOptions.length === 0;
+
+  const selectedRate = useMemo(() => {
+    if (!accommodation || !roomTypeId || !seasonId || !mealPlan) return null;
+    return accommodation.rates.find((r) => r.roomTypeId === roomTypeId && r.seasonId === seasonId && r.mealPlan === mealPlan) ?? null;
+  }, [accommodation, roomTypeId, seasonId, mealPlan]);
 
   const bracketRates = useMemo(() => {
     if (!accommodation || !selectedRate) return [];
@@ -139,30 +190,40 @@ export function AccommodationItemForm({
   }, [accommodation, selectedRate, roomTotalRooms, roomSingleRooms, quote.rateMicros]);
 
   const hasUnmatchedChildren = perPersonResult != null && !perPersonResult.ok;
+  // Any reason a normal calculated total isn't available: unmatched child
+  // ages, no season configured for this date, or no rate stored for this
+  // room type / season / meal plan — all rescued the same way, by a manual
+  // total, and never silently guessed (spec: "never present an unresolved
+  // missing rate as a complete, valid total").
+  const needsManualRescue = hasUnmatchedChildren || noSeasonConfigured || missingRate;
 
   // Unified figure for the preview box: the successfully computed
-  // per-person/per-room total, or the manual rescue total once unmatched
-  // children are resolved that way.
+  // per-person/per-room total, or the manual rescue total once the issue
+  // above is resolved that way.
   const previewTotal =
     perRoomResult ??
     (perPersonResult?.ok ? perPersonResult : null) ??
-    (hasUnmatchedChildren && manualAmount > 0
+    (needsManualRescue && manualAmount > 0
       ? {
           originalTotalCents: amountToCents(manualAmount),
           usdTotalCents: toUsdCents(amountToCents(manualAmount), manualCurrency, quote.rateMicros),
         }
       : null);
-  const previewCurrency = hasUnmatchedChildren && manualAmount > 0 ? manualCurrency : accommodation?.currency;
+  const previewCurrency = needsManualRescue && manualAmount > 0 ? manualCurrency : accommodation?.currency;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!accommodation || !roomTypeId || !selectedRate) {
-      setError("Select an accommodation, room type, season and meal plan.");
+    if (!accommodation || !roomTypeId || !seasonId) {
+      setError("Select an accommodation, room type and season.");
       return;
     }
-    if (hasUnmatchedChildren && manualAmount <= 0) {
-      setError("Enter a manual total to proceed, or add a matching child age bracket in the Rate Library.");
+    if (!needsManualRescue && !selectedRate) {
+      setError("Select a meal plan.");
+      return;
+    }
+    if (needsManualRescue && manualAmount <= 0) {
+      setError("Enter a manual total to proceed, or resolve the season/rate in the Rate Library.");
       return;
     }
     setSaving(true);
@@ -171,8 +232,9 @@ export function AccommodationItemForm({
         dayId,
         accommodationId: accommodation.id,
         roomTypeId,
-        season: selectedRate.season,
-        mealPlan: selectedRate.mealPlan,
+        seasonId,
+        isManualSeasonSelection,
+        mealPlan: mealPlan || selectedRate!.mealPlan,
         adultsSharing,
         adultsSingle,
         childAges,
@@ -180,7 +242,7 @@ export function AccommodationItemForm({
         singleRooms: infoSingleRooms || null,
         roomTotalRooms,
         roomSingleRooms: Math.min(roomSingleRooms, roomTotalRooms),
-        manualTotalOverride: hasUnmatchedChildren ? { amount: manualAmount, currency: manualCurrency } : undefined,
+        manualTotalOverride: needsManualRescue ? { amount: manualAmount, currency: manualCurrency } : undefined,
       };
       if (lineItemId) {
         await updateAccommodationLineItem(lineItemId, payload);
@@ -196,6 +258,13 @@ export function AccommodationItemForm({
   }
 
   if (loadingInitial) return <p className="py-6 text-center text-sm text-muted">Loading…</p>;
+
+  const staleManualSeason =
+    initial != null &&
+    !initial.isManualSeasonSelection &&
+    autoMatchedSeason != null &&
+    initial.seasonId != null &&
+    initial.seasonId !== autoMatchedSeason.id;
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
@@ -224,7 +293,7 @@ export function AccommodationItemForm({
               value={roomTypeId}
               onChange={(e) => {
                 setRoomTypeId(e.target.value);
-                setComboKey("");
+                setMealPlan("");
               }}
             >
               {roomTypeOptions.map((rt) => (
@@ -236,19 +305,67 @@ export function AccommodationItemForm({
           </div>
 
           <div>
-            <Label htmlFor="seasonMealPlan">Season / meal plan</Label>
-            <Select id="seasonMealPlan" value={comboKey} onChange={(e) => setComboKey(e.target.value)}>
+            <Label htmlFor="season">
+              Season for {formatDateDDMMYYYY(dayDate)}
+              {!isManualSeasonSelection && seasonId && <span className="ml-1 font-normal text-muted">(auto-selected)</span>}
+            </Label>
+            <Select id="season" value={seasonId} onChange={(e) => handleSeasonChange(e.target.value)}>
               <option value="">Select…</option>
-              {comboOptions.map((c) => (
-                <option key={c.key} value={c.key}>
-                  {SEASON_LABELS[c.season as Season]} {"—"} {MEAL_PLAN_LABELS[c.mealPlan as MealPlan]}
+              {seasonOptions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                  {s.archived ? " (archived)" : ""}
                 </option>
               ))}
             </Select>
-            {roomTypeId && comboOptions.length === 0 && (
-              <p className="mt-1.5 text-[12px] text-muted">No rates stored yet for this room type.</p>
+            {isManualSeasonSelection && (
+              <p className="mt-1.5 text-[12px] font-medium text-amber-700">
+                Manual season selection
+                {autoMatchedSeason && (
+                  <>
+                    {" — "}
+                    <button type="button" className="underline" onClick={useAutomaticSeason}>
+                      use {autoMatchedSeason.name} instead (matches this date)
+                    </button>
+                  </>
+                )}
+              </p>
+            )}
+            {staleManualSeason && (
+              <p className="mt-1.5 text-[12px] text-amber-700">
+                The travel date no longer falls in this season&rsquo;s configured dates.{" "}
+                <button type="button" className="underline" onClick={useAutomaticSeason}>
+                  Re-match to {autoMatchedSeason!.name}
+                </button>
+              </p>
+            )}
+            {noSeasonConfigured && (
+              <p className="mt-1.5 text-[12px] text-amber-700">
+                No season configured for {accommodation.name} on {formatDateDDMMYYYY(dayDate)}. Select a season manually,
+                enter a manual total below, or add/extend a season&rsquo;s date ranges in the Rate Library.
+              </p>
             )}
           </div>
+
+          {seasonId && (
+            <div>
+              <Label htmlFor="mealPlan">Meal plan</Label>
+              <Select id="mealPlan" value={mealPlan} onChange={(e) => setMealPlan(e.target.value as MealPlan)}>
+                <option value="">Select…</option>
+                {mealPlanOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {MEAL_PLAN_LABELS[m]}
+                  </option>
+                ))}
+              </Select>
+              {missingRate && (
+                <p className="mt-1.5 text-[12px] text-amber-700">
+                  No rate is stored for this room type in {seasonOptions.find((s) => s.id === seasonId)?.name ?? "this season"}. Select
+                  a manual total below, or add the rate in the Rate Library.
+                </p>
+              )}
+            </div>
+          )}
 
           {selectedRate && accommodation.pricingBasis === "PER_PERSON" && (
             <div className="space-y-4 rounded-xl border border-border p-4">
@@ -296,16 +413,6 @@ export function AccommodationItemForm({
                     {perPersonResult.unmatchedAges.join(", ")} at {accommodation.name}. Add a matching age bracket in the Rate Library, or
                     enter a manual total below to proceed.
                   </p>
-                  <div className="mt-2">
-                    <MoneyField
-                      amount={manualAmount}
-                      currency={manualCurrency}
-                      onAmountChange={setManualAmount}
-                      onCurrencyChange={setManualCurrency}
-                      rateMicros={quote.rateMicros}
-                      placeholder="Manual total for this accommodation"
-                    />
-                  </div>
                 </div>
               )}
 
@@ -336,9 +443,22 @@ export function AccommodationItemForm({
             </div>
           )}
 
+          {needsManualRescue && (
+            <div className="rounded-xl bg-amber-50 p-3">
+              <MoneyField
+                amount={manualAmount}
+                currency={manualCurrency}
+                onAmountChange={setManualAmount}
+                onCurrencyChange={setManualCurrency}
+                rateMicros={quote.rateMicros}
+                placeholder="Manual total for this accommodation"
+              />
+            </div>
+          )}
+
           {previewTotal && previewCurrency && (
             <div className="rounded-xl bg-sage-50 px-4 py-3 text-sm font-medium text-sage-700">
-              {hasUnmatchedChildren ? "Total (manual): " : "Total: "}
+              {needsManualRescue ? "Total (manual): " : "Total: "}
               {formatMoney(previewTotal.originalTotalCents, previewCurrency)}
               {previewCurrency !== "USD" && (
                 <span className="ml-1 font-normal text-muted">({formatMoney(previewTotal.usdTotalCents, "USD")})</span>

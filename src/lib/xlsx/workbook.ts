@@ -5,6 +5,7 @@ import {
   type ExportCategory,
   type ExportColumn,
   type AccommodationExportRow,
+  type AccommodationSeasonExportRow,
   type TransportExportRow,
   type TrainExportRow,
   type TransferExportRow,
@@ -46,6 +47,11 @@ function notesColumn<Row>(get: (row: Row) => string | null): ExportColumn<Row> {
   return { header: "Notes", key: "notes", width: 32, wrap: true, value: get };
 }
 
+/** Real Excel date value, displayed DD/MM/YYYY (spec: "actual Excel date values, not text"). */
+function dateColumn<Row>(header: string, key: string, get: (row: Row) => Date): ExportColumn<Row> {
+  return { header, key, width: 14, isDate: true, value: get };
+}
+
 export function accommodationColumns(includeArchived: boolean): ExportColumn<AccommodationExportRow>[] {
   return [
     { header: "Accommodation", key: "accommodation", width: 26, value: (r) => r.accommodation },
@@ -60,6 +66,17 @@ export function accommodationColumns(includeArchived: boolean): ExportColumn<Acc
     ...moneyColumns<AccommodationExportRow>((r) => r.price, (r) => r.currency, (r) => r.usdEquivalent),
     notesColumn((r) => r.notes),
     ...(includeArchived ? [statusColumn<AccommodationExportRow>()] : []),
+  ];
+}
+
+export function accommodationSeasonColumns(includeArchived: boolean): ExportColumn<AccommodationSeasonExportRow>[] {
+  return [
+    { header: "Accommodation", key: "accommodation", width: 26, value: (r) => r.accommodation },
+    { header: "Location", key: "location", width: 18, value: (r) => r.location },
+    { header: "Season Name", key: "seasonName", width: 20, value: (r) => r.seasonName },
+    dateColumn<AccommodationSeasonExportRow>("Start Date", "startDate", (r) => r.startDate),
+    dateColumn<AccommodationSeasonExportRow>("End Date", "endDate", (r) => r.endDate),
+    ...(includeArchived ? [statusColumn<AccommodationSeasonExportRow>()] : []),
   ];
 }
 
@@ -160,7 +177,7 @@ export function addCategorySheet<Row>(
   headerRow.alignment = { vertical: "middle" };
 
   for (const row of rows) {
-    const values: Record<string, string | number | null> = {};
+    const values: Record<string, string | number | Date | null> = {};
     for (const col of columns) values[col.key] = col.value(row);
     sheet.addRow(values);
   }
@@ -169,6 +186,7 @@ export function addCategorySheet<Row>(
     const col = columns[i];
     const excelCol = sheet.getColumn(i + 1);
     if (col.numeric) excelCol.numFmt = col.numFmt ?? "#,##0.00";
+    else if (col.isDate) excelCol.numFmt = col.numFmt ?? "dd/mm/yyyy";
     if (col.wrap) excelCol.alignment = { wrapText: true, vertical: "top" };
   }
 

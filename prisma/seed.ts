@@ -29,16 +29,23 @@ async function main() {
             { minAge: 5, maxAge: 12, label: "5-12", sortOrder: 1 },
           ],
         },
+        seasons: {
+          create: [
+            { name: "Low Season", sortOrder: 0 },
+            { name: "High Season", sortOrder: 1 },
+          ],
+        },
       },
-      include: { roomTypes: true, childAgeBrackets: true },
+      include: { roomTypes: true, childAgeBrackets: true, seasons: true },
     });
     const deluxeTent = samburu.roomTypes[0];
     const [under5, fiveTo12] = samburu.childAgeBrackets;
+    const [samburuLow, samburuHigh] = samburu.seasons;
     const lowRate = await prisma.accommodationRate.create({
       data: {
         accommodationId: samburu.id,
         roomTypeId: deluxeTent.id,
-        season: "LOW",
+        seasonId: samburuLow.id,
         mealPlan: "FB",
         adultSharingCents: amountToCents(150),
         singleCents: amountToCents(190),
@@ -48,7 +55,7 @@ async function main() {
       data: {
         accommodationId: samburu.id,
         roomTypeId: deluxeTent.id,
-        season: "HIGH",
+        seasonId: samburuHigh.id,
         mealPlan: "FB",
         adultSharingCents: amountToCents(220),
         singleCents: amountToCents(280),
@@ -70,14 +77,15 @@ async function main() {
         currency: "USD",
         pricingBasis: "PER_ROOM",
         roomTypes: { create: [{ name: "Standard Room", sortOrder: 0 }] },
+        seasons: { create: [{ name: "Low Season", sortOrder: 0 }] },
       },
-      include: { roomTypes: true },
+      include: { roomTypes: true, seasons: true },
     });
     await prisma.accommodationRate.create({
       data: {
         accommodationId: villa.id,
         roomTypeId: villa.roomTypes[0].id,
-        season: "LOW",
+        seasonId: villa.seasons[0].id,
         mealPlan: "BB",
         standardRoomCents: amountToCents(120),
         singleRoomCents: amountToCents(160),
