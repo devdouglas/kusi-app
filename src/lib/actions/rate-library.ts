@@ -1,5 +1,6 @@
 "use server";
 
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { amountToCents } from "@/lib/money";
 import { revalidatePath } from "next/cache";
@@ -170,6 +171,29 @@ async function writeAccommodationRates(
   // than diffing individual cells.
   await prisma.accommodationRate.deleteMany({ where: { accommodationId } });
 
+  try {
+    await writeAccommodationRatesUnsafe(accommodationId, input, roomTypeIdByLocalId, bracketIdByLocalId, seasonIdByLocalId);
+  } catch (err) {
+    // The client already rejects two rate rows with the same room type +
+    // season + meal plan before this is ever reached, but this is a cheap
+    // last line of defence against the same raw Prisma error surfacing as
+    // an opaque "Minified React error" instead of a clear message.
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      throw new Error(
+        "Two rate rows have the same room type, season and meal plan — each combination can only have one price."
+      );
+    }
+    throw err;
+  }
+}
+
+async function writeAccommodationRatesUnsafe(
+  accommodationId: string,
+  input: AccommodationInput,
+  roomTypeIdByLocalId: Map<string, string>,
+  bracketIdByLocalId: Map<string, string>,
+  seasonIdByLocalId: Map<string, string>
+) {
   for (const r of input.rates) {
     const roomTypeId = roomTypeIdByLocalId.get(r.roomTypeId) ?? r.roomTypeId;
     const seasonId = seasonIdByLocalId.get(r.seasonId) ?? r.seasonId;

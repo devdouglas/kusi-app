@@ -474,4 +474,34 @@ describe("Custom accommodation seasons (integration)", () => {
     const saved = await getQuote(quote.id);
     expect(saved!.days[0].lineItems).toHaveLength(1);
   });
+
+  it("rejects two rate rows for the same room type, season and meal plan with a clear message, not a raw database error", async () => {
+    // Regression test: adding a second rate row that collides with an
+    // existing one (e.g. via "+ Add rate row" defaulting to an
+    // already-used combination) used to surface as an opaque "Minified
+    // React error" — the underlying Prisma unique-constraint violation
+    // must come back as a friendly, catchable Error instead.
+    try {
+      await expect(
+        createAccommodation({
+          name: "Duplicate Rate Combo Lodge",
+          location: "Test Town",
+          currency: "USD",
+          pricingBasis: "PER_PERSON",
+          roomTypes: [{ name: "Standard" }],
+          childAgeBrackets: [],
+          seasons: [{ name: "Low Season" }],
+          rates: [
+            { roomTypeId: "Standard", seasonId: "Low Season", mealPlan: "BB", adultSharing: 100 },
+            { roomTypeId: "Standard", seasonId: "Low Season", mealPlan: "BB", adultSharing: 999 },
+          ],
+        })
+      ).rejects.toThrow(/same room type, season and meal plan/);
+    } finally {
+      // The accommodation/season are created before the duplicate rate
+      // rows are written and the error is thrown, so they still need cleanup.
+      const orphan = await prisma.accommodation.findFirst({ where: { name: "Duplicate Rate Combo Lodge" } });
+      if (orphan) createdAccommodationIds.push(orphan.id);
+    }
+  });
 });
