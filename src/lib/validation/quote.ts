@@ -29,7 +29,9 @@ export const accommodationLineInput = z.object({
   dayId: z.string().min(1),
   accommodationId: z.string().min(1),
   roomTypeId: z.string().min(1),
-  season: z.enum(["LOW", "SHOULDER", "HIGH"]),
+  seasonId: z.string().min(1),
+  /** Whether the consultant picked this season by hand rather than it being auto-matched from the day's date. */
+  isManualSeasonSelection: z.boolean().optional(),
   mealPlan: z.enum(["NO_MEALS", "BB", "HB", "FB", "FI"]),
   // per-person
   adultsSharing: nonNegativeInt.optional(),

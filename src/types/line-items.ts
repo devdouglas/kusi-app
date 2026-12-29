@@ -101,6 +101,12 @@ export interface AccommodationPerRoomData {
   };
 }
 
+/** A season date range frozen into a quote line item snapshot (see AccommodationLineData.seasonDateRange). */
+export interface SeasonDateRangeSnapshot {
+  startDate: string;
+  endDate: string;
+}
+
 export interface AccommodationLineData {
   category: "ACCOMMODATION";
   accommodationId: string;
@@ -108,10 +114,26 @@ export interface AccommodationLineData {
   location: string;
   roomTypeId: string;
   roomTypeName: string;
-  season: Season;
+  /** Legacy fixed season code — present only on quotes saved before custom seasons existed; superseded by seasonId/seasonName below. */
+  season?: Season;
+  /** The accommodation's own custom season actually applied, by stable id. Absent on legacy quotes, which only have `season`. */
+  seasonId?: string;
+  /** Frozen season display name at the time this line item was saved — renaming or deleting the season later never changes this. */
+  seasonName?: string;
+  /** The specific date range (if any) that matched the stay date when this was saved; null if none matched or no dates were configured. */
+  seasonDateRange?: SeasonDateRangeSnapshot | null;
+  /** True if the season was chosen manually rather than auto-matched from the day's date. */
+  isManualSeasonSelection?: boolean;
   mealPlan: MealPlan;
   currency: Currency;
   basis: AccommodationPerPersonData | AccommodationPerPersonDataLegacy | AccommodationPerRoomData;
+}
+
+/** "Green Season" etc. — the season label to display for a line item, whichever shape it was saved in. */
+export function accommodationSeasonLabel(data: Pick<AccommodationLineData, "season" | "seasonName">): string {
+  if (data.seasonName) return data.seasonName;
+  if (data.season) return SEASON_LABELS[data.season];
+  return "—";
 }
 
 export function isLegacyPerPersonBasis(

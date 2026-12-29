@@ -40,10 +40,11 @@ async function makeAccommodation(overrides: { mealPlan?: "NO_MEALS" | "BB"; room
     pricingBasis: "PER_PERSON",
     roomTypes: [{ name: overrides.roomTypeName ?? "Standard" }],
     childAgeBrackets: [],
+    seasons: [{ name: "Low Season" }],
     rates: [
       {
         roomTypeId: overrides.roomTypeName ?? "Standard",
-        season: "LOW",
+        seasonId: "Low Season",
         mealPlan: overrides.mealPlan ?? "NO_MEALS",
         adultSharing: 150,
       },
@@ -74,7 +75,7 @@ describe("No Meals meal plan", () => {
       dayId: day.id,
       accommodationId: acc.id,
       roomTypeId: acc.roomTypes[0].id,
-      season: "LOW",
+      seasonId: acc.seasons[0].id,
       mealPlan: "NO_MEALS",
       adultsSharing: 2,
     });
@@ -122,7 +123,7 @@ describe("Long Room Type labels", () => {
       dayId: day.id,
       accommodationId: acc.id,
       roomTypeId: acc.roomTypes[0].id,
-      season: "LOW",
+      seasonId: acc.seasons[0].id,
       mealPlan: "NO_MEALS",
       adultsSharing: 2,
     });
@@ -166,7 +167,7 @@ describe("Lodge Activities", () => {
       dayId: day.id,
       accommodationId: acc.id,
       roomTypeId: acc.roomTypes[0].id,
-      season: "LOW",
+      seasonId: acc.seasons[0].id,
       mealPlan: "NO_MEALS",
       adultsSharing: 4,
     });
@@ -294,7 +295,8 @@ describe("Lodge Activities", () => {
       pricingBasis: "PER_PERSON",
       roomTypes: [{ name: "Standard B" }],
       childAgeBrackets: [],
-      rates: [{ roomTypeId: "Standard B", season: "LOW", mealPlan: "NO_MEALS", adultSharing: 100 }],
+      seasons: [{ name: "Low Season" }],
+      rates: [{ roomTypeId: "Standard B", seasonId: "Low Season", mealPlan: "NO_MEALS", adultSharing: 100 }],
     });
     if (!lodgeB) throw new Error("not created");
     createdAccommodationIds.push(lodgeB.id);

@@ -13,6 +13,12 @@ import {
   type AccommodationChildBracketRate,
 } from "@/lib/calc/accommodation";
 import { computeParkEntranceFee, type ParkChildBracketRate } from "@/lib/calc/park";
+import { matchDateToSeasons } from "@/lib/calc/accommodation-seasons";
+
+/** "2027-01-15" — date-only snapshot string, never shifted by timezone. */
+function toDateOnly(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
 import {
   computeTransportTotal,
   computeTrainTotal,
@@ -423,20 +429,37 @@ export async function clearLineItemOverride(lineItemId: string) {
 
 async function buildAccommodationLine(
   input: ReturnType<typeof accommodationLineInput.parse>,
-  quote: { adults: number; children: { age: number | null }[]; rateMicros: number }
+  quote: { adults: number; children: { age: number | null }[]; rateMicros: number },
+  dayDate: Date
 ): Promise<LineItemCreateCore> {
   const accommodation = await prisma.accommodation.findUniqueOrThrow({
     where: { id: input.accommodationId },
     include: { childAgeBrackets: true },
   });
   const roomType = await prisma.accommodationRoomType.findUniqueOrThrow({ where: { id: input.roomTypeId } });
+  const season = await prisma.accommodationSeason.findUniqueOrThrow({
+    where: { id: input.seasonId },
+    include: { dateRanges: true },
+  });
   const rate = await prisma.accommodationRate.findUnique({
-    where: { roomTypeId_season_mealPlan: { roomTypeId: input.roomTypeId, season: input.season, mealPlan: input.mealPlan } },
+    where: { roomTypeId_seasonId_mealPlan: { roomTypeId: input.roomTypeId, seasonId: input.seasonId, mealPlan: input.mealPlan } },
     include: { childRates: true },
   });
   if (!rate) {
     throw new Error("No rate is stored in the Rate Library for that room type, season and meal plan combination.");
   }
+
+  // Freeze the season's display name and — if the stay date actually falls
+  // inside one of the season's configured ranges — that specific range,
+  // so a later rename/date edit in the Rate Library never alters this
+  // already-saved line item (spec: snapshot principle).
+  const matchedRange = matchDateToSeasons(dayDate, [season])[0]?.dateRange ?? null;
+  const seasonSnapshot = {
+    seasonId: season.id,
+    seasonName: season.name,
+    seasonDateRange: matchedRange ? { startDate: toDateOnly(matchedRange.startDate), endDate: toDateOnly(matchedRange.endDate) } : null,
+    isManualSeasonSelection: input.isManualSeasonSelection ?? false,
+  };
 
   let originalTotalCents: number;
   let data: AccommodationLineData;
@@ -502,7 +525,7 @@ async function buildAccommodationLine(
       location: accommodation.location,
       roomTypeId: roomType.id,
       roomTypeName: roomType.name,
-      season: input.season,
+      ...seasonSnapshot,
       mealPlan: input.mealPlan,
       currency: calc.ok ? accommodation.currency : input.manualTotalOverride!.currency,
       basis: {
@@ -555,7 +578,7 @@ async function buildAccommodationLine(
       location: accommodation.location,
       roomTypeId: roomType.id,
       roomTypeName: roomType.name,
-      season: input.season,
+      ...seasonSnapshot,
       mealPlan: input.mealPlan,
       currency: accommodation.currency,
       basis: {
@@ -590,7 +613,7 @@ async function buildAccommodationLine(
 export async function addAccommodationLineItem(raw: unknown) {
   const input = accommodationLineInput.parse(raw);
   const day = await getDayWithQuote(input.dayId);
-  const core = await buildAccommodationLine(input, day.quote);
+  const core = await buildAccommodationLine(input, day.quote, day.date);
   const sortOrder = await nextSortOrder(input.dayId);
   const created = await prisma.quoteLineItem.create({ data: { dayId: input.dayId, sortOrder, ...core } });
   revalidateQuote(day.quoteId);
@@ -600,7 +623,7 @@ export async function addAccommodationLineItem(raw: unknown) {
 export async function updateAccommodationLineItem(id: string, raw: unknown) {
   const input = accommodationLineInput.parse(raw);
   const existing = await prisma.quoteLineItem.findUniqueOrThrow({ where: { id }, include: { day: { include: { quote: { include: { children: true } } } } } });
-  const core = await buildAccommodationLine(input, existing.day.quote);
+  const core = await buildAccommodationLine(input, existing.day.quote, existing.day.date);
   const updated = await prisma.quoteLineItem.update({ where: { id }, data: core });
   revalidateQuote(existing.day.quoteId);
   return updated;

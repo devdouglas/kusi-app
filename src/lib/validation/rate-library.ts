@@ -26,10 +26,26 @@ export const childAgeBracketInput = z
   })
   .refine((b) => b.minAge <= b.maxAge, { message: "Minimum age cannot exceed maximum age", path: ["maxAge"] });
 
+/** A date range belonging to one accommodation season — both bounds required and inclusive; overlap/ordering is checked across the whole accommodation, see validateAccommodationSeasonDateRanges. */
+export const seasonDateRangeInput = z.object({
+  id: z.string().optional(),
+  startDate: z.coerce.date(),
+  endDate: z.coerce.date(),
+});
+
+/** A custom, accommodation-specific season (e.g. "Green Season") — replaces the old fixed LOW/SHOULDER/HIGH enum. */
+export const accommodationSeasonInput = z.object({
+  id: z.string().optional(),
+  name: z.string().trim().min(1, "Season name is required").max(120, "Season name is too long"),
+  archived: z.boolean().optional(),
+  dateRanges: z.array(seasonDateRangeInput).optional(),
+});
+export type AccommodationSeasonInput = z.infer<typeof accommodationSeasonInput>;
+
 export const accommodationRateInput = z.object({
   id: z.string().optional(),
   roomTypeId: z.string().min(1),
-  season: z.enum(["LOW", "SHOULDER", "HIGH"]),
+  seasonId: z.string().min(1, "Season is required"),
   mealPlan: z.enum(["NO_MEALS", "BB", "HB", "FB", "FI"]),
   // PER_PERSON
   adultSharing: nonNegative.optional(),
@@ -50,6 +66,7 @@ export const accommodationInput = z.object({
   pricingBasis: z.enum(["PER_PERSON", "PER_ROOM"]),
   roomTypes: z.array(roomTypeInput).min(1, "Add at least one room type"),
   childAgeBrackets: z.array(childAgeBracketInput).default([]),
+  seasons: z.array(accommodationSeasonInput).default([]),
   rates: z.array(accommodationRateInput),
 });
 export type AccommodationInput = z.infer<typeof accommodationInput>;

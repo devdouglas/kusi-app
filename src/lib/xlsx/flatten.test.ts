@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { rateToMicros, toUsdCents } from "@/lib/money";
 import {
   flattenAccommodationRates,
+  flattenAccommodationSeasons,
   flattenTransportRates,
   flattenParkEntranceRates,
   flattenFlightRates,
@@ -29,11 +30,27 @@ function accommodation(overrides: Partial<AccommodationRecord> = {}): Accommodat
       { id: "b-1", minAge: 0, maxAge: 4, label: "Under 5", sortOrder: 0 },
       { id: "b-2", minAge: 5, maxAge: 11, label: null, sortOrder: 1 },
     ],
+    seasons: [
+      {
+        id: "season-low",
+        name: "Low Season",
+        archived: false,
+        sortOrder: 0,
+        dateRanges: [{ id: "range-low-1", startDate: new Date("2027-01-01"), endDate: new Date("2027-03-31") }],
+      },
+      {
+        id: "season-high",
+        name: "High Season",
+        archived: false,
+        sortOrder: 1,
+        dateRanges: [{ id: "range-high-1", startDate: new Date("2027-07-01"), endDate: new Date("2027-10-31") }],
+      },
+    ],
     rates: [
       {
         id: "rate-1",
         roomTypeId: "rt-1",
-        season: "HIGH",
+        seasonId: "season-high",
         mealPlan: "FB",
         adultSharingCents: 22000,
         singleCents: 30000,
@@ -93,7 +110,7 @@ describe("flattenAccommodationRates", () => {
         {
           id: "rate-2",
           roomTypeId: "rt-1",
-          season: "LOW",
+          seasonId: "season-low",
           mealPlan: "BB",
           adultSharingCents: 10000,
           singleCents: null,
@@ -119,7 +136,7 @@ describe("flattenAccommodationRates", () => {
         {
           id: "rate-3",
           roomTypeId: "rt-1",
-          season: "HIGH",
+          seasonId: "season-high",
           mealPlan: "FI",
           adultSharingCents: null,
           singleCents: null,
@@ -187,6 +204,59 @@ describe("flattenAccommodationRates", () => {
     const rows = flattenAccommodationRates([longRoom], { rateMicros: RATE_MICROS, includeArchived: false });
     expect(rows[0].roomType).toBe(longName);
     expect(rows[0].roomType.length).toBe(longName.length);
+  });
+});
+
+describe("flattenAccommodationSeasons", () => {
+  it("emits one row per date range, carrying the accommodation/location/season name and real Date values", () => {
+    const rows = flattenAccommodationSeasons([accommodation()], { rateMicros: RATE_MICROS, includeArchived: false });
+
+    expect(rows).toHaveLength(2);
+    const low = rows.find((r) => r.seasonName === "Low Season")!;
+    expect(low.accommodation).toBe("Samburu Example Lodge");
+    expect(low.location).toBe("Samburu");
+    expect(low.startDate).toEqual(new Date("2027-01-01"));
+    expect(low.endDate).toEqual(new Date("2027-03-31"));
+  });
+
+  it("emits every non-consecutive date range belonging to the same season as its own row, not one per rate", () => {
+    const multiRange = accommodation({
+      seasons: [
+        {
+          id: "season-low",
+          name: "Low Season",
+          archived: false,
+          sortOrder: 0,
+          dateRanges: [
+            { id: "r1", startDate: new Date("2027-01-01"), endDate: new Date("2027-01-15") },
+            { id: "r2", startDate: new Date("2027-08-05"), endDate: new Date("2027-08-19") },
+          ],
+        },
+      ],
+      rates: [{ ...accommodation().rates[0], seasonId: "season-low" }],
+    });
+    const rows = flattenAccommodationSeasons([multiRange], { rateMicros: RATE_MICROS, includeArchived: false });
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.seasonName === "Low Season")).toBe(true);
+  });
+
+  it("excludes an archived season's date ranges by default and includes them (with Status) when requested", () => {
+    const withArchivedSeason = accommodation({
+      seasons: [
+        { id: "season-low", name: "Low Season", archived: false, sortOrder: 0, dateRanges: [{ id: "r1", startDate: new Date("2027-01-01"), endDate: new Date("2027-01-15") }] },
+        { id: "season-old", name: "Old Season", archived: true, sortOrder: 1, dateRanges: [{ id: "r2", startDate: new Date("2026-01-01"), endDate: new Date("2026-01-15") }] },
+      ],
+    });
+    const defaultRows = flattenAccommodationSeasons([withArchivedSeason], { rateMicros: RATE_MICROS, includeArchived: false });
+    expect(defaultRows.some((r) => r.seasonName === "Old Season")).toBe(false);
+
+    const withArchived = flattenAccommodationSeasons([withArchivedSeason], { rateMicros: RATE_MICROS, includeArchived: true });
+    expect(withArchived.find((r) => r.seasonName === "Old Season")?.status).toBe("Archived");
+  });
+
+  it("returns an empty array for an accommodation with no seasons configured yet", () => {
+    const noSeasons = accommodation({ seasons: [] });
+    expect(flattenAccommodationSeasons([noSeasons], { rateMicros: RATE_MICROS, includeArchived: false })).toEqual([]);
   });
 });
 

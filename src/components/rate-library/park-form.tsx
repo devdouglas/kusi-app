@@ -174,6 +174,7 @@ export function ParkForm({
                   <Input
                     type="number"
                     min={0}
+                    step="0.01"
                     placeholder="Price"
                     value={b.price}
                     onChange={(e) => updateBracket(b.key, { price: e.target.value })}

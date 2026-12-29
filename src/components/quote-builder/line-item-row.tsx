@@ -7,7 +7,7 @@ import { formatUsd, formatMoney } from "@/lib/money";
 import {
   CATEGORY_LABELS,
   MEAL_PLAN_LABELS,
-  SEASON_LABELS,
+  accommodationSeasonLabel,
   VEHICLE_TYPE_LABELS,
   isLegacyPerPersonBasis,
   type LineItemData,
@@ -44,7 +44,8 @@ function bracketLines(brackets: { ages: number[]; label: string }[]): string[] {
 function detailLines(data: LineItemData): string[] {
   switch (data.category) {
     case "ACCOMMODATION": {
-      const lines = [`${data.roomTypeName} · ${MEAL_PLAN_LABELS[data.mealPlan]} · ${SEASON_LABELS[data.season]}`];
+      const seasonLabel = accommodationSeasonLabel(data) + (data.isManualSeasonSelection ? " (Manual season selection)" : "");
+      const lines = [`${data.roomTypeName} · ${MEAL_PLAN_LABELS[data.mealPlan]} · ${seasonLabel}`];
       if (!isLegacyPerPersonBasis(data.basis) && data.basis.pricingBasis === "PER_PERSON") {
         lines.push(...bracketLines(data.basis.childBrackets));
       }
